@@ -1,5 +1,14 @@
 <?php
 
+/*
+ * This file is part of Twig.
+ *
+ * (c) Fabien Potencier
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
 namespace Twig\Tests\Profiler;
 
 /*
@@ -16,7 +25,7 @@ use Twig\Profiler\Profile;
 
 class ProfileTest extends TestCase
 {
-    public function testConstructor()
+    public function testConstructor(): void
     {
         $profile = new Profile('template', 'type', 'name');
 
@@ -25,7 +34,7 @@ class ProfileTest extends TestCase
         $this->assertEquals('name', $profile->getName());
     }
 
-    public function testIsRoot()
+    public function testIsRoot(): void
     {
         $profile = new Profile('template', Profile::ROOT);
         $this->assertTrue($profile->isRoot());
@@ -34,7 +43,7 @@ class ProfileTest extends TestCase
         $this->assertFalse($profile->isRoot());
     }
 
-    public function testIsTemplate()
+    public function testIsTemplate(): void
     {
         $profile = new Profile('template', Profile::TEMPLATE);
         $this->assertTrue($profile->isTemplate());
@@ -43,7 +52,7 @@ class ProfileTest extends TestCase
         $this->assertFalse($profile->isTemplate());
     }
 
-    public function testIsBlock()
+    public function testIsBlock(): void
     {
         $profile = new Profile('template', Profile::BLOCK);
         $this->assertTrue($profile->isBlock());
@@ -52,7 +61,7 @@ class ProfileTest extends TestCase
         $this->assertFalse($profile->isBlock());
     }
 
-    public function testIsMacro()
+    public function testIsMacro(): void
     {
         $profile = new Profile('template', Profile::MACRO);
         $this->assertTrue($profile->isMacro());
@@ -61,7 +70,7 @@ class ProfileTest extends TestCase
         $this->assertFalse($profile->isMacro());
     }
 
-    public function testGetAddProfile()
+    public function testGetAddProfile(): void
     {
         $profile = new Profile();
         $profile->addProfile($a = new Profile());
@@ -71,16 +80,25 @@ class ProfileTest extends TestCase
         $this->assertSame([$a, $b], iterator_to_array($profile));
     }
 
-    public function testGetDuration()
+    public function testGetDuration(): void
     {
         $profile = new Profile();
         usleep(1);
         $profile->leave();
 
-        $this->assertTrue($profile->getDuration() > 0, sprintf('Expected duration > 0, got: %f', $profile->getDuration()));
+        $this->assertTrue($profile->getDuration() > 0, \sprintf('Expected duration > 0, got: %f', $profile->getDuration()));
     }
 
-    public function testSerialize()
+    public function testTimeAccessors(): void
+    {
+        $current = microtime(true);
+        $profile = new Profile();
+
+        $this->assertEqualsWithDelta($current, $profile->getStartTime(), 1);
+        $this->assertSame(0.0, $profile->getEndTime());
+    }
+
+    public function testSerialize(): void
     {
         $profile = new Profile('template', 'type', 'name');
         $profile1 = new Profile('template1', 'type1', 'name1');
@@ -103,7 +121,24 @@ class ProfileTest extends TestCase
         $this->assertEquals($profile1->getName(), $profile3->getName());
     }
 
-    public function testReset()
+    public function testUnserializeDoesNotInstantiateArbitraryClasses(): void
+    {
+        $payload = serialize([
+            'template',
+            'name',
+            Profile::ROOT,
+            [],
+            [],
+            [new ProfileTestProbe()],
+        ]);
+
+        $profile = new Profile();
+        $profile->unserialize($payload);
+
+        $this->assertFalse(ProfileTestProbe::$wakeupCalled, 'Magic unserialize methods must not be called on arbitrary classes');
+    }
+
+    public function testReset(): void
     {
         $profile = new Profile();
         usleep(1);
@@ -111,5 +146,15 @@ class ProfileTest extends TestCase
         $profile->reset();
 
         $this->assertEquals(0, $profile->getDuration());
+    }
+}
+
+class ProfileTestProbe
+{
+    public static bool $wakeupCalled = false;
+
+    public function __unserialize(array $data): void
+    {
+        self::$wakeupCalled = true;
     }
 }

@@ -1,5 +1,14 @@
 <?php
 
+/*
+ * This file is part of Twig.
+ *
+ * (c) Fabien Potencier
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
 namespace Twig\Tests\Loader;
 
 /*
@@ -17,23 +26,22 @@ use Twig\Loader\ArrayLoader;
 
 class ArrayTest extends TestCase
 {
-    public function testGetSourceContextWhenTemplateDoesNotExist()
+    public function testGetSourceContextWhenTemplateDoesNotExist(): void
     {
+        $loader = new ArrayLoader();
+
         $this->expectException(LoaderError::class);
-
-        $loader = new ArrayLoader([]);
-
         $loader->getSourceContext('foo');
     }
 
-    public function testGetCacheKey()
+    public function testGetCacheKey(): void
     {
         $loader = new ArrayLoader(['foo' => 'bar']);
 
         $this->assertEquals('foo:bar', $loader->getCacheKey('foo'));
     }
 
-    public function testGetCacheKeyWhenTemplateHasDuplicateContent()
+    public function testGetCacheKeyWhenTemplateHasDuplicateContent(): void
     {
         $loader = new ArrayLoader([
             'foo' => 'bar',
@@ -44,7 +52,7 @@ class ArrayTest extends TestCase
         $this->assertEquals('baz:bar', $loader->getCacheKey('baz'));
     }
 
-    public function testGetCacheKeyIsProtectedFromEdgeCollisions()
+    public function testGetCacheKeyIsProtectedFromEdgeCollisions(): void
     {
         $loader = new ArrayLoader([
             'foo__' => 'bar',
@@ -55,35 +63,33 @@ class ArrayTest extends TestCase
         $this->assertEquals('foo:__bar', $loader->getCacheKey('foo'));
     }
 
-    public function testGetCacheKeyWhenTemplateDoesNotExist()
+    public function testGetCacheKeyWhenTemplateDoesNotExist(): void
     {
+        $loader = new ArrayLoader();
+
         $this->expectException(LoaderError::class);
-
-        $loader = new ArrayLoader([]);
-
         $loader->getCacheKey('foo');
     }
 
-    public function testSetTemplate()
+    public function testSetTemplate(): void
     {
-        $loader = new ArrayLoader([]);
+        $loader = new ArrayLoader();
         $loader->setTemplate('foo', 'bar');
 
         $this->assertEquals('bar', $loader->getSourceContext('foo')->getCode());
     }
 
-    public function testIsFresh()
+    public function testIsFresh(): void
     {
         $loader = new ArrayLoader(['foo' => 'bar']);
         $this->assertTrue($loader->isFresh('foo', time()));
     }
 
-    public function testIsFreshWhenTemplateDoesNotExist()
+    public function testIsFreshWhenTemplateDoesNotExist(): void
     {
+        $loader = new ArrayLoader();
+
         $this->expectException(LoaderError::class);
-
-        $loader = new ArrayLoader([]);
-
         $loader->isFresh('foo', time());
     }
 }

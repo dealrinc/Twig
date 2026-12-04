@@ -1,5 +1,14 @@
 <?php
 
+/*
+ * This file is part of Twig.
+ *
+ * (c) Fabien Potencier
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
 namespace Twig\Tests\Profiler\Dumper;
 
 /*
@@ -13,9 +22,9 @@ namespace Twig\Tests\Profiler\Dumper;
 
 use Twig\Profiler\Dumper\TextDumper;
 
-class TextTest extends AbstractTest
+class TextTest extends ProfilerTestCase
 {
-    public function testDump()
+    public function testDump(): void
     {
         $dumper = new TextDumper();
         $this->assertStringMatchesFormat(<<<EOF
@@ -28,7 +37,6 @@ main %d.%dms/%d%
   └ embedded.twig
     └ included.twig
 
-EOF
-        , $dumper->dump($this->getProfile()));
+EOF, $dumper->dump($this->getProfile()));
     }
 }

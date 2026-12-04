@@ -18,16 +18,21 @@ Filters
     default
     escape
     filter
+    find
     first
     format
     format_currency
     format_date
     format_datetime
+    format_list
     format_number
     format_time
+    html_attr_merge
+    html_attr_type
     html_to_markdown
     inline_css
     inky_to_html
+    invoke
     join
     json_encode
     keys
@@ -41,11 +46,14 @@ Filters
     merge
     nl2br
     number_format
+    plural
     raw
     reduce
     replace
     reverse
     round
+    shuffle
+    singular
     slice
     slug
     sort

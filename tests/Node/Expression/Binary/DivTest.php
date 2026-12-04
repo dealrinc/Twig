@@ -1,5 +1,14 @@
 <?php
 
+/*
+ * This file is part of Twig.
+ *
+ * (c) Fabien Potencier
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
 namespace Twig\Tests\Node\Expression\Binary;
 
 /*
@@ -17,7 +26,7 @@ use Twig\Test\NodeTestCase;
 
 class DivTest extends NodeTestCase
 {
-    public function testConstructor()
+    public function testConstructor(): void
     {
         $left = new ConstantExpression(1, 1);
         $right = new ConstantExpression(2, 1);
@@ -27,7 +36,7 @@ class DivTest extends NodeTestCase
         $this->assertEquals($right, $node->getNode('right'));
     }
 
-    public function getTests()
+    public static function provideTests(): iterable
     {
         $left = new ConstantExpression(1, 1);
         $right = new ConstantExpression(2, 1);

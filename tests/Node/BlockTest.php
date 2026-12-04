@@ -1,5 +1,14 @@
 <?php
 
+/*
+ * This file is part of Twig.
+ *
+ * (c) Fabien Potencier
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
 namespace Twig\Tests\Node;
 
 /*
@@ -11,13 +20,15 @@ namespace Twig\Tests\Node;
  * file that was distributed with this source code.
  */
 
+use Twig\Environment;
+use Twig\Loader\ArrayLoader;
 use Twig\Node\BlockNode;
 use Twig\Node\TextNode;
 use Twig\Test\NodeTestCase;
 
 class BlockTest extends NodeTestCase
 {
-    public function testConstructor()
+    public function testConstructor(): void
     {
         $body = new TextNode('foo', 1);
         $node = new BlockNode('foo', $body, 1);
@@ -26,21 +37,23 @@ class BlockTest extends NodeTestCase
         $this->assertEquals('foo', $node->getAttribute('name'));
     }
 
-    public function getTests()
+    public static function provideTests(): iterable
     {
-        $body = new TextNode('foo', 1);
-        $node = new BlockNode('foo', $body, 1);
-
-        return [
-            [$node, <<<EOF
+        $tests = [];
+        $tests[] = [new BlockNode('foo', new TextNode('foo', 1), 1), <<<EOF
 // line 1
-public function block_foo(\$context, array \$blocks = [])
+/**
+ * @return iterable<null|scalar|\Stringable>
+ */
+public function block_foo(array \$context, array \$blocks = []): iterable
 {
     \$macros = \$this->macros;
-    echo "foo";
+    yield "foo";
+    return; yield;
 }
-EOF
-            ],
+EOF, new Environment(new ArrayLoader()),
         ];
+
+        return $tests;
     }
 }

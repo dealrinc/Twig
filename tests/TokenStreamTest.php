@@ -1,5 +1,14 @@
 <?php
 
+/*
+ * This file is part of Twig.
+ *
+ * (c) Fabien Potencier
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
 namespace Twig\Tests;
 
 /*
@@ -13,6 +22,7 @@ namespace Twig\Tests;
 
 use PHPUnit\Framework\TestCase;
 use Twig\Error\SyntaxError;
+use Twig\Source;
 use Twig\Token;
 use Twig\TokenStream;
 
@@ -34,9 +44,9 @@ class TokenStreamTest extends TestCase
         ];
     }
 
-    public function testNext()
+    public function testNext(): void
     {
-        $stream = new TokenStream(self::$tokens);
+        $stream = new TokenStream(self::$tokens, new Source('', ''));
         $repr = [];
         while (!$stream->isEOF()) {
             $token = $stream->next();
@@ -46,27 +56,29 @@ class TokenStreamTest extends TestCase
         $this->assertEquals('1, 2, 3, 4, 5, 6, 7', implode(', ', $repr), '->next() advances the pointer and returns the current token');
     }
 
-    public function testEndOfTemplateNext()
+    public function testEndOfTemplateNext(): void
     {
+        $stream = new TokenStream([
+            new Token(Token::BLOCK_START_TYPE, 1, 1),
+        ], new Source('', ''));
+
         $this->expectException(SyntaxError::class);
         $this->expectExceptionMessage('Unexpected end of template');
 
-        $stream = new TokenStream([
-            new Token(Token::BLOCK_START_TYPE, 1, 1),
-        ]);
         while (!$stream->isEOF()) {
             $stream->next();
         }
     }
 
-    public function testEndOfTemplateLook()
+    public function testEndOfTemplateLook(): void
     {
+        $stream = new TokenStream([
+            new Token(Token::BLOCK_START_TYPE, 1, 1),
+        ], new Source('', ''));
+
         $this->expectException(SyntaxError::class);
         $this->expectExceptionMessage('Unexpected end of template');
 
-        $stream = new TokenStream([
-            new Token(Token::BLOCK_START_TYPE, 1, 1),
-        ]);
         while (!$stream->isEOF()) {
             $stream->look();
             $stream->next();

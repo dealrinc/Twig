@@ -1,5 +1,14 @@
 <?php
 
+/*
+ * This file is part of Twig.
+ *
+ * (c) Fabien Potencier
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
 namespace Twig\Tests\Profiler\Dumper;
 
 /*
@@ -12,10 +21,11 @@ namespace Twig\Tests\Profiler\Dumper;
  */
 
 use Twig\Profiler\Dumper\HtmlDumper;
+use Twig\Profiler\Profile;
 
-class HtmlTest extends AbstractTest
+class HtmlTest extends ProfilerTestCase
 {
-    public function testDump()
+    public function testDump(): void
     {
         $dumper = new HtmlDumper();
         $this->assertStringMatchesFormat(<<<EOF
@@ -28,7 +38,35 @@ class HtmlTest extends AbstractTest
   └ <span style="background-color: #ffd">embedded.twig</span>
     └ <span style="background-color: #ffd">included.twig</span>
 </pre>
-EOF
-        , $dumper->dump($this->getProfile()));
+EOF, $dumper->dump($this->getProfile()));
+    }
+
+    public function testDumpEscapesTemplateAndProfileNames(): void
+    {
+        $root = new Profile('main');
+        $child = new Profile('<img src=x onerror=alert(1)>', Profile::TEMPLATE);
+        $grandchild = new Profile('<img src=x onerror=alert(2)>', Profile::MACRO, '<img src=x onerror=alert(3)>');
+
+        (new \ReflectionProperty($child, 'profiles'))->setValue($child, [$grandchild]);
+        (new \ReflectionProperty($root, 'profiles'))->setValue($root, [$child]);
+
+        $output = (new HtmlDumper())->dump($root);
+
+        $this->assertStringNotContainsString('<img src=x onerror=alert(1)>', $output);
+        $this->assertStringNotContainsString('<img src=x onerror=alert(2)>', $output);
+        $this->assertStringNotContainsString('<img src=x onerror=alert(3)>', $output);
+        $this->assertStringContainsString('&lt;img src=x onerror=alert(1)&gt;', $output);
+        $this->assertStringContainsString('&lt;img src=x onerror=alert(2)&gt;', $output);
+        $this->assertStringContainsString('&lt;img src=x onerror=alert(3)&gt;', $output);
+    }
+
+    public function testDumpEscapesRootProfileName(): void
+    {
+        $root = new Profile('template-name', Profile::ROOT, '<img src=x onerror=alert(1)>');
+
+        $output = (new HtmlDumper())->dump($root);
+
+        $this->assertStringNotContainsString('<img src=x onerror=alert(1)>', $output);
+        $this->assertStringContainsString('&lt;img src=x onerror=alert(1)&gt;', $output);
     }
 }

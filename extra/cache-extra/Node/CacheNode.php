@@ -12,13 +12,18 @@
 namespace Twig\Extra\Cache\Node;
 
 use Twig\Compiler;
+use Twig\Node\CaptureNode;
+use Twig\Node\CoercesChildrenToStringInterface;
 use Twig\Node\Expression\AbstractExpression;
 use Twig\Node\Node;
 
-class CacheNode extends Node
+class CacheNode extends AbstractExpression implements CoercesChildrenToStringInterface
 {
-    public function __construct(AbstractExpression $key, ?AbstractExpression $ttl, ?AbstractExpression $tags, Node $body, int $lineno, string $tag)
+    public function __construct(AbstractExpression $key, ?AbstractExpression $ttl, ?AbstractExpression $tags, Node $body, int $lineno)
     {
+        $body = new CaptureNode($body, $lineno);
+        $body->setAttribute('raw', true);
+
         $nodes = ['key' => $key, 'body' => $body];
         if (null !== $ttl) {
             $nodes['ttl'] = $ttl;
@@ -27,16 +32,21 @@ class CacheNode extends Node
             $nodes['tags'] = $tags;
         }
 
-        parent::__construct($nodes, [], $lineno, $tag);
+        parent::__construct($nodes, [], $lineno);
+    }
+
+    public function getStringCoercedChildNames(): array
+    {
+        return $this->hasNode('tags') ? ['key', 'tags'] : ['key'];
     }
 
     public function compile(Compiler $compiler): void
     {
         $compiler
             ->addDebugInfo($this)
-            ->write('$cached = $this->env->getRuntime(\'Twig\Extra\Cache\CacheRuntime\')->getCache()->get(')
+            ->raw('$this->env->getRuntime(\'Twig\Extra\Cache\CacheRuntime\')->getCache()->get(')
             ->subcompile($this->getNode('key'))
-            ->raw(", function (\Symfony\Contracts\Cache\ItemInterface \$item) use (\$context, \$macros) {\n")
+            ->raw(", function (\Symfony\Contracts\Cache\ItemInterface \$item) use (\$context, \$macros, \$blocks) {\n")
             ->indent()
         ;
 
@@ -57,13 +67,11 @@ class CacheNode extends Node
         }
 
         $compiler
-            ->write("ob_start(function () { return ''; });\n")
+            ->write('return ')
             ->subcompile($this->getNode('body'))
-            ->write("\n")
-            ->write("return ob_get_clean();\n")
+            ->raw(";\n")
             ->outdent()
-            ->write("});\n")
-            ->write("echo '' === \$cached ? '' : new Markup(\$cached, \$this->env->getCharset());\n")
+            ->write("})\n")
         ;
     }
 }

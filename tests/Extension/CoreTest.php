@@ -1,5 +1,14 @@
 <?php
 
+/*
+ * This file is part of Twig.
+ *
+ * (c) Fabien Potencier
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
 namespace Twig\Tests\Extension;
 
 /*
@@ -11,26 +20,78 @@ namespace Twig\Tests\Extension;
  * file that was distributed with this source code.
  */
 
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use Symfony\Bridge\PhpUnit\ExpectDeprecationTrait;
 use Twig\Environment;
 use Twig\Error\RuntimeError;
-use Twig\Loader\LoaderInterface;
+use Twig\Extension\CoreExtension;
+use Twig\Extension\SandboxExtension;
+use Twig\Loader\ArrayLoader;
+use Twig\Markup;
+use Twig\Sandbox\SecurityError;
+use Twig\Sandbox\SecurityPolicy;
 
 class CoreTest extends TestCase
 {
+    use ExpectDeprecationTrait;
+
+    /**
+     * @dataProvider provideCycleCases
+     */
+    #[DataProvider('provideCycleCases')]
+    public function testCycleFunction($values, $position, $expected): void
+    {
+        $this->assertSame($expected, CoreExtension::cycle($values, $position));
+    }
+
+    public static function provideCycleCases()
+    {
+        return [
+            [[1, 2, 3], 0, 1],
+            [[1, 2, 3], 1, 2],
+            [[1, 2, 3], 2, 3],
+            [[1, 2, 3], 3, 1],
+            [[false, 0, null], 0, false],
+            [[false, 0, null], 1, 0],
+            [[false, 0, null], 2, null],
+
+            [[['a', 'b'], ['c', 'd']], 3, ['c', 'd']],
+        ];
+    }
+
+    /**
+     * @dataProvider provideCycleInvalidCases
+     */
+    #[DataProvider('provideCycleInvalidCases')]
+    public function testCycleFunctionThrowRuntimeError($values, mixed $position = null): void
+    {
+        $this->expectException(RuntimeError::class);
+        CoreExtension::cycle($values, $position ?? 0);
+    }
+
+    public static function provideCycleInvalidCases()
+    {
+        return [
+            'empty' => [[]],
+            'non-countable' => [new class extends \ArrayObject {
+            }],
+        ];
+    }
+
     /**
      * @dataProvider getRandomFunctionTestData
      */
-    public function testRandomFunction(array $expectedInArray, $value1, $value2 = null)
+    #[DataProvider('getRandomFunctionTestData')]
+    public function testRandomFunction(array $expectedInArray, $value1, $value2 = null): void
     {
-        $env = new Environment($this->createMock(LoaderInterface::class));
-
         for ($i = 0; $i < 100; ++$i) {
-            $this->assertTrue(\in_array(twig_random($env, $value1, $value2), $expectedInArray, true)); // assertContains() would not consider the type
+            $this->assertTrue(\in_array(CoreExtension::random('UTF-8', $value1, $value2), $expectedInArray, true)); // assertContains() would not consider the type
         }
     }
 
-    public function getRandomFunctionTestData()
+    public static function getRandomFunctionTestData()
     {
         return [
             'array' => [
@@ -79,50 +140,43 @@ class CoreTest extends TestCase
         ];
     }
 
-    public function testRandomFunctionWithoutParameter()
+    public function testRandomFunctionWithoutParameter(): void
     {
         $max = mt_getrandmax();
 
         for ($i = 0; $i < 100; ++$i) {
-            $val = twig_random(new Environment($this->createMock(LoaderInterface::class)));
+            $val = CoreExtension::random('UTF-8');
             $this->assertTrue(\is_int($val) && $val >= 0 && $val <= $max);
         }
     }
 
-    public function testRandomFunctionReturnsAsIs()
+    public function testRandomFunctionReturnsAsIs(): void
     {
-        $this->assertSame('', twig_random(new Environment($this->createMock(LoaderInterface::class)), ''));
-        $this->assertSame('', twig_random(new Environment($this->createMock(LoaderInterface::class), ['charset' => null]), ''));
+        $this->assertSame('', CoreExtension::random('UTF-8', ''));
 
         $instance = new \stdClass();
-        $this->assertSame($instance, twig_random(new Environment($this->createMock(LoaderInterface::class)), $instance));
+        $this->assertSame($instance, CoreExtension::random('UTF-8', $instance));
     }
 
-    public function testRandomFunctionOfEmptyArrayThrowsException()
+    public function testRandomFunctionOfEmptyArrayThrowsException(): void
     {
         $this->expectException(RuntimeError::class);
-        twig_random(new Environment($this->createMock(LoaderInterface::class)), []);
+        CoreExtension::random('UTF-8', []);
     }
 
-    public function testRandomFunctionOnNonUTF8String()
+    public function testRandomFunctionOnNonUTF8String(): void
     {
-        $twig = new Environment($this->createMock(LoaderInterface::class));
-        $twig->setCharset('ISO-8859-1');
-
         $text = iconv('UTF-8', 'ISO-8859-1', 'Äé');
         for ($i = 0; $i < 30; ++$i) {
-            $rand = twig_random($twig, $text);
+            $rand = CoreExtension::random('ISO-8859-1', $text);
             $this->assertTrue(\in_array(iconv('ISO-8859-1', 'UTF-8', $rand), ['Ä', 'é'], true));
         }
     }
 
-    public function testReverseFilterOnNonUTF8String()
+    public function testReverseFilterOnNonUTF8String(): void
     {
-        $twig = new Environment($this->createMock(LoaderInterface::class));
-        $twig->setCharset('ISO-8859-1');
-
         $input = iconv('UTF-8', 'ISO-8859-1', 'Äé');
-        $output = iconv('ISO-8859-1', 'UTF-8', twig_reverse_filter($twig, $input));
+        $output = iconv('ISO-8859-1', 'UTF-8', CoreExtension::reverse('ISO-8859-1', $input));
 
         $this->assertEquals($output, 'éÄ');
     }
@@ -130,13 +184,13 @@ class CoreTest extends TestCase
     /**
      * @dataProvider provideTwigFirstCases
      */
-    public function testTwigFirst($expected, $input)
+    #[DataProvider('provideTwigFirstCases')]
+    public function testTwigFirst($expected, $input): void
     {
-        $twig = new Environment($this->createMock(LoaderInterface::class));
-        $this->assertSame($expected, twig_first($twig, $input));
+        $this->assertSame($expected, CoreExtension::first('UTF-8', $input));
     }
 
-    public function provideTwigFirstCases()
+    public static function provideTwigFirstCases()
     {
         $i = [1 => 'a', 2 => 'b', 3 => 'c'];
 
@@ -152,13 +206,13 @@ class CoreTest extends TestCase
     /**
      * @dataProvider provideTwigLastCases
      */
-    public function testTwigLast($expected, $input)
+    #[DataProvider('provideTwigLastCases')]
+    public function testTwigLast($expected, $input): void
     {
-        $twig = new Environment($this->createMock(LoaderInterface::class));
-        $this->assertSame($expected, twig_last($twig, $input));
+        $this->assertSame($expected, CoreExtension::last('UTF-8', $input));
     }
 
-    public function provideTwigLastCases()
+    public static function provideTwigLastCases()
     {
         $i = [1 => 'a', 2 => 'b', 3 => 'c'];
 
@@ -174,12 +228,13 @@ class CoreTest extends TestCase
     /**
      * @dataProvider provideArrayKeyCases
      */
-    public function testArrayKeysFilter(array $expected, $input)
+    #[DataProvider('provideArrayKeyCases')]
+    public function testArrayKeysFilter(array $expected, $input): void
     {
-        $this->assertSame($expected, twig_get_array_keys_filter($input));
+        $this->assertSame($expected, CoreExtension::keys($input));
     }
 
-    public function provideArrayKeyCases()
+    public static function provideArrayKeyCases()
     {
         $array = ['a' => 'a1', 'b' => 'b1', 'c' => 'c1'];
         $keys = array_keys($array);
@@ -197,12 +252,13 @@ class CoreTest extends TestCase
     /**
      * @dataProvider provideInFilterCases
      */
-    public function testInFilter($expected, $value, $compare)
+    #[DataProvider('provideInFilterCases')]
+    public function testInFilter($expected, $value, $compare): void
     {
-        $this->assertSame($expected, twig_in_filter($value, $compare));
+        $this->assertSame($expected, CoreExtension::inFilter($value, $compare));
     }
 
-    public function provideInFilterCases()
+    public static function provideInFilterCases()
     {
         $array = [1, 2, 'a' => 3, 5, 6, 7];
         $keys = array_keys($array);
@@ -225,13 +281,13 @@ class CoreTest extends TestCase
     /**
      * @dataProvider provideSliceFilterCases
      */
-    public function testSliceFilter($expected, $input, $start, $length = null, $preserveKeys = false)
+    #[DataProvider('provideSliceFilterCases')]
+    public function testSliceFilter($expected, $input, $start, $length = null, $preserveKeys = false): void
     {
-        $twig = new Environment($this->createMock(LoaderInterface::class));
-        $this->assertSame($expected, twig_slice($twig, $input, $start, $length, $preserveKeys));
+        $this->assertSame($expected, CoreExtension::slice('UTF-8', $input, $start, $length, $preserveKeys));
     }
 
-    public function provideSliceFilterCases()
+    public static function provideSliceFilterCases()
     {
         $i = ['a' => 1, 'b' => 2, 'c' => 3, 'd' => 4];
         $keys = array_keys($i);
@@ -255,21 +311,22 @@ class CoreTest extends TestCase
     /**
      * @dataProvider provideCompareCases
      */
-    public function testCompare($expected, $a, $b)
+    #[DataProvider('provideCompareCases')]
+    public function testCompare($expected, $a, $b): void
     {
-        $this->assertSame($expected, twig_compare($a, $b));
-        $this->assertSame($expected, -twig_compare($b, $a));
+        $this->assertSame($expected, CoreExtension::compare($a, $b));
+        $this->assertSame($expected, -CoreExtension::compare($b, $a));
     }
 
-    public function testCompareNAN()
+    public function testCompareNAN(): void
     {
-        $this->assertSame(1, twig_compare(\NAN, 'NAN'));
-        $this->assertSame(1, twig_compare('NAN', \NAN));
-        $this->assertSame(1, twig_compare(\NAN, 'foo'));
-        $this->assertSame(1, twig_compare('foo', \NAN));
+        $this->assertSame(1, CoreExtension::compare(\NAN, 'NAN'));
+        $this->assertSame(1, CoreExtension::compare('NAN', \NAN));
+        $this->assertSame(1, CoreExtension::compare(\NAN, 'foo'));
+        $this->assertSame(1, CoreExtension::compare('foo', \NAN));
     }
 
-    public function provideCompareCases()
+    public static function provideCompareCases()
     {
         return [
             [0, 'a', 'a'],
@@ -326,6 +383,131 @@ class CoreTest extends TestCase
             [1, 42, "\x00\x34\x32"],
         ];
     }
+
+    /**
+     * @group legacy
+     */
+    #[Group('legacy')]
+    public function testSandboxedInclude(): void
+    {
+        $twig = new Environment(new ArrayLoader([
+            'index' => '{{ include("included", sandboxed: true) }}',
+            'included' => '{{ "included"|e }}',
+        ]));
+        $policy = new SecurityPolicy(allowedFunctions: ['include']);
+        $sandbox = new SandboxExtension($policy, false);
+        $twig->addExtension($sandbox);
+
+        // We expect a compile error
+        $this->expectException(SecurityError::class);
+        $twig->render('index');
+    }
+
+    /**
+     * @group legacy
+     */
+    #[Group('legacy')]
+    public function testSandboxedIncludeWithPreloadedTemplate(): void
+    {
+        $twig = new Environment(new ArrayLoader([
+            'index' => '{{ include("included", sandboxed: true) }}',
+            'included' => '{{ "included"|e }}',
+        ]));
+        $policy = new SecurityPolicy(allowedFunctions: ['include']);
+        $sandbox = new SandboxExtension($policy, false);
+        $twig->addExtension($sandbox);
+
+        // The template is loaded without the sandbox enabled
+        // so, no compile error
+        $twig->load('included');
+
+        // We expect a runtime error
+        $this->expectException(SecurityError::class);
+        $twig->render('index');
+    }
+
+    /**
+     * @group legacy
+     */
+    #[Group('legacy')]
+    public function testSandboxedIncludeResultStaysEscapedWhenAssigned(): void
+    {
+        $twig = new Environment(new ArrayLoader([
+            'index' => "{% set body = include('included', sandboxed: true) %}[{{ body }}]",
+            'included' => '{{ evil }}',
+        ]), ['autoescape' => 'html']);
+        $twig->addExtension(new SandboxExtension(new SecurityPolicy([], ['escape'], [], [], ['include']), false));
+
+        $this->assertSame('[&lt;script&gt;]', $twig->render('index', ['evil' => '<script>']));
+    }
+
+    public function testIncludeReturnsMarkupForRenderedContent(): void
+    {
+        $twig = new Environment(new ArrayLoader(['included' => 'content']));
+
+        $result = CoreExtension::include($twig, [], 'included');
+
+        $this->assertInstanceOf(Markup::class, $result);
+        $this->assertSame('content', (string) $result);
+    }
+
+    public function testIncludeReturnsAnEmptyStringForEmptyContent(): void
+    {
+        $twig = new Environment(new ArrayLoader(['included' => '']));
+
+        $this->assertSame('', CoreExtension::include($twig, [], 'included'));
+    }
+
+    public function testIncludeReturnsAnEmptyStringForIgnoredMissingTemplate(): void
+    {
+        $twig = new Environment(new ArrayLoader([]));
+
+        $this->assertSame('', CoreExtension::include($twig, [], 'missing', ignoreMissing: true));
+    }
+
+    public function testLastModified(): void
+    {
+        $this->assertGreaterThan(1000000000, (new CoreExtension())->getLastModified());
+    }
+
+    /**
+     * @group legacy
+     */
+    #[Group('legacy')]
+    public function testCycleWithArrayAccessAndTraversableButNotCountable(): void
+    {
+        $this->expectDeprecation('Since twig/twig 3.12: Passing a non-countable sequence of values to "Twig\Extension\CoreExtension::cycle()" is deprecated.');
+
+        $seq = new class implements \ArrayAccess, \IteratorAggregate {
+            public function offsetExists($offset): bool
+            {
+                return true;
+            }
+
+            public function offsetGet($offset): mixed
+            {
+                return 'val';
+            }
+
+            public function offsetSet($offset, $value): void
+            {
+            }
+
+            public function offsetUnset($offset): void
+            {
+            }
+
+            public function getIterator(): \Traversable
+            {
+                yield 'odd';
+                yield 'even';
+            }
+        };
+
+        $result = CoreExtension::cycle($seq, 0);
+
+        $this->assertEquals('odd', $result, 'cycle should return the first item from the traversable sequence, not the sequence itself.');
+    }
 }
 
 final class CoreTestIteratorAggregate implements \IteratorAggregate
@@ -380,9 +562,6 @@ final class CoreTestIterator implements \Iterator
         $this->position = 0;
     }
 
-    /**
-     * @return mixed
-     */
     #[\ReturnTypeWillChange]
     public function current()
     {
@@ -393,9 +572,6 @@ final class CoreTestIterator implements \Iterator
         throw new \LogicException('Code should only use the keys, not the values provided by iterator.');
     }
 
-    /**
-     * @return mixed
-     */
     #[\ReturnTypeWillChange]
     public function key()
     {
@@ -406,7 +582,7 @@ final class CoreTestIterator implements \Iterator
     {
         ++$this->position;
         if ($this->position === $this->maxPosition) {
-            throw new \LogicException(sprintf('Code should not iterate beyond %d.', $this->maxPosition));
+            throw new \LogicException(\sprintf('Code should not iterate beyond %d.', $this->maxPosition));
         }
     }
 
