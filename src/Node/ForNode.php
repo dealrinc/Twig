@@ -32,7 +32,7 @@ class ForNode extends Node
         $body = new Nodes([$body, $this->loop = new ForLoopNode($lineno)]);
 
         if (null !== $ifexpr) {
-            trigger_deprecation('twig/twig', '3.19', \sprintf('Passing not-null to the "ifexpr" argument of the "%s" constructor is deprecated.', static::class));
+            $body = new IfNode(new Nodes([$ifexpr, $body]), null, $lineno);
         }
 
         if (null !== $else && !$else instanceof ForElseNode) {
@@ -46,7 +46,7 @@ class ForNode extends Node
             $nodes['else'] = $else;
         }
 
-        parent::__construct($nodes, ['with_loop' => true], $lineno);
+        parent::__construct($nodes, ['with_loop' => true, 'filtered' => null !== $ifexpr], $lineno);
     }
 
     public function compile(Compiler $compiler): void
@@ -71,16 +71,21 @@ class ForNode extends Node
                 ->write("  'index'  => 1,\n")
                 ->write("  'first'  => true,\n")
                 ->write("];\n")
-                ->write("if (is_array(\$context['_seq']) || (is_object(\$context['_seq']) && \$context['_seq'] instanceof \Countable)) {\n")
-                ->indent()
-                ->write("\$length = count(\$context['_seq']);\n")
-                ->write("\$context['loop']['revindex0'] = \$length - 1;\n")
-                ->write("\$context['loop']['revindex'] = \$length;\n")
-                ->write("\$context['loop']['length'] = \$length;\n")
-                ->write("\$context['loop']['last'] = 1 === \$length;\n")
-                ->outdent()
-                ->write("}\n")
             ;
+
+            if (!$this->getAttribute('filtered')) {
+                $compiler
+                    ->write("if (is_array(\$context['_seq']) || (is_object(\$context['_seq']) && \$context['_seq'] instanceof \Countable)) {\n")
+                    ->indent()
+                    ->write("\$length = count(\$context['_seq']);\n")
+                    ->write("\$context['loop']['revindex0'] = \$length - 1;\n")
+                    ->write("\$context['loop']['revindex'] = \$length;\n")
+                    ->write("\$context['loop']['length'] = \$length;\n")
+                    ->write("\$context['loop']['last'] = 1 === \$length;\n")
+                    ->outdent()
+                    ->write("}\n")
+                ;
+            }
         }
 
         $this->loop->setAttribute('else', $this->hasNode('else'));
