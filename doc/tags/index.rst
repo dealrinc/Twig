@@ -15,12 +15,14 @@ Tags
     flush
     for
     from
+    guard
     if
     import
     include
     macro
     sandbox
     set
+    types
     use
     verbatim
     with

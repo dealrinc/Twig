@@ -1,7 +1,7 @@
 ``sort``
 ========
 
-The ``sort`` filter sorts an array:
+The ``sort`` filter sorts sequences and mappings:
 
 .. code-block:: twig
 
@@ -15,14 +15,14 @@ The ``sort`` filter sorts an array:
     association. It supports Traversable objects by transforming
     those to arrays.
 
-You can pass an arrow function to sort the array:
+You can pass an arrow function to configure the sorting:
 
 .. code-block:: html+twig
 
     {% set fruits = [
-        { name: 'Apples', quantity: 5 },
-        { name: 'Oranges', quantity: 2 },
-        { name: 'Grapes', quantity: 4 },
+        {name: 'Apples', quantity: 5},
+        {name: 'Oranges', quantity: 2},
+        {name: 'Grapes', quantity: 4},
     ] %}
 
     {% for fruit in fruits|sort((a, b) => a.quantity <=> b.quantity)|column('name') %}
@@ -32,6 +32,12 @@ You can pass an arrow function to sort the array:
     {# output in this order: Oranges, Grapes, Apples #}
 
 Note the usage of the `spaceship`_ operator to simplify the comparison.
+
+.. tip::
+
+    The ``<=>`` operator compares strings byte per byte; to sort them in the
+    alphabetical order of a language, use the :doc:`collate<../functions/collate>`
+    function: ``sort((a, b) => collate(a.name, b.name))``.
 
 Arguments
 ---------

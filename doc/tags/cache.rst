@@ -42,7 +42,7 @@ version of the template code, ``post.id`` represent the id of the blog post,
 and ``post.updated_at`` returns a timestamp that represents the time where the
 blog post was last modified.
 
-Using such a strategy for naming cache keys allows to avoid using a ``ttl``.
+Using such a strategy for naming cache keys allows you to avoid using a ``ttl``.
 It's like using a "validation" strategy instead of an "expiration" strategy as
 we do for HTTP caches.
 
@@ -57,6 +57,14 @@ If your cache implementation supports tags, you can also tag your cache items:
     {% cache "cache key" tags(['cms', 'blog']) %}
         Some code
     {% endcache %}
+
+.. caution::
+
+    Never allow the ``cache`` tag in sandboxed templates written by untrusted
+    authors. The template chooses the cache key, and the cache pool is shared
+    with the rest of the application: an untrusted template could read any
+    cached fragment whose key it can guess, and replace fragments rendered by
+    trusted templates with its own content.
 
 The ``cache`` tag creates a new "scope" for variables, meaning that the changes
 are local to the template fragment:

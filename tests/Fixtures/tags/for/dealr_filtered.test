@@ -1,0 +1,10 @@
+--TEST--
+Dealr filtered loops keep keys, counts, empty behavior, and changes to loop state
+--TEMPLATE--
+{% for k, n in values if n is odd %}{{ k }}={{ n }}:{{ loop.index }};{% else %}empty{% endfor %}
+{% for n in values if n > 4 %}{{ n }}{% else %}empty{% endfor %}
+{% set stop = false %}{% for n in values if not stop %}{{ n }}{% set stop = n == 2 %}{% endfor %}
+--DATA--
+return ['values' => [1, 2, 3, 4]]
+--EXPECT--
+0=1:1;2=3:2;empty12

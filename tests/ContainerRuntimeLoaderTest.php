@@ -1,5 +1,14 @@
 <?php
 
+/*
+ * This file is part of Twig.
+ *
+ * (c) Fabien Potencier
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
 namespace Twig\Tests;
 
 /*
@@ -17,7 +26,7 @@ use Twig\RuntimeLoader\ContainerRuntimeLoader;
 
 class ContainerRuntimeLoaderTest extends TestCase
 {
-    public function testLoad()
+    public function testLoad(): void
     {
         $container = $this->createMock(ContainerInterface::class);
         $container->expects($this->once())->method('has')->with('stdClass')->willReturn(true);
@@ -28,7 +37,7 @@ class ContainerRuntimeLoaderTest extends TestCase
         $this->assertInstanceOf('stdClass', $loader->load('stdClass'));
     }
 
-    public function testLoadUnknownRuntimeReturnsNull()
+    public function testLoadUnknownRuntimeReturnsNull(): void
     {
         $container = $this->createMock(ContainerInterface::class);
         $container->expects($this->once())->method('has')->with('Foo');

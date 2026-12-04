@@ -1,5 +1,14 @@
 <?php
 
+/*
+ * This file is part of Twig.
+ *
+ * (c) Fabien Potencier
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
 namespace Twig\Tests;
 
 /*
@@ -11,13 +20,21 @@ namespace Twig\Tests;
  * file that was distributed with this source code.
  */
 
+use Twig\Attribute\AsTwigFilter;
+use Twig\Attribute\AsTwigFunction;
+use Twig\Attribute\AsTwigTest;
+use Twig\DeprecatedCallableInfo;
+use Twig\Error\SyntaxError;
 use Twig\Extension\AbstractExtension;
+use Twig\Extension\AttributeExtension;
 use Twig\Extension\DebugExtension;
 use Twig\Extension\SandboxExtension;
 use Twig\Extension\StringLoaderExtension;
 use Twig\Node\Expression\ConstantExpression;
 use Twig\Node\Node;
 use Twig\Node\PrintNode;
+use Twig\Runtime\EscaperRuntime;
+use Twig\RuntimeLoader\FactoryRuntimeLoader;
 use Twig\Sandbox\SecurityPolicy;
 use Twig\Test\IntegrationTestCase;
 use Twig\Token;
@@ -44,10 +61,68 @@ class IntegrationTest extends IntegrationTestCase
             new SandboxExtension($policy, false),
             new StringLoaderExtension(),
             new TwigTestExtension(),
+            new TwigTestExtensionWithAttributes('*'),
+            new AttributeExtension(TwigTestLazyExtensionWithAttributes::class),
         ];
     }
 
-    public function getFixturesDir()
+    protected function getRuntimeLoaders()
+    {
+        return [
+            new FactoryRuntimeLoader([
+                TwigTestLazyExtensionWithAttributes::class => static fn () => new TwigTestLazyExtensionWithAttributes('+'),
+            ]),
+        ];
+    }
+
+    protected function getUndefinedFunctionCallbacks(): array
+    {
+        return [
+            static function (string $name) {
+                if ('throwing_undefined_function' === $name) {
+                    throw new SyntaxError('This function is undefined in the tests.');
+                }
+
+                return false;
+            },
+        ];
+    }
+
+    protected function getUndefinedTestCallbacks(): array
+    {
+        return [
+            static function (string $name) {
+                if ('throwing_undefined_test' === $name) {
+                    throw new SyntaxError('This test is undefined in the tests.');
+                }
+                if ('throwing_undefined_two words_test' === $name) {
+                    throw new SyntaxError('This test is undefined in the tests.');
+                }
+
+                // Ensure this does not conflict with `divisible by` and `same as`.
+                if (\in_array($name, ['divisible', 'same'], true)) {
+                    return new TwigTest($name, static fn () => '');
+                }
+
+                return false;
+            },
+        ];
+    }
+
+    protected function getUndefinedFilterCallbacks(): array
+    {
+        return [
+            static function (string $name) {
+                if ('throwing_undefined_filter' === $name) {
+                    throw new SyntaxError('This filter is undefined in the tests.');
+                }
+
+                return false;
+            },
+        ];
+    }
+
+    protected static function getFixturesDirectory(): string
     {
         return __DIR__.'/Fixtures/';
     }
@@ -65,6 +140,8 @@ class TwigTestFoo implements \Iterator
     public $position = 0;
     public $array = [1, 2];
 
+    public static $foo = 'Foo';
+
     public function bar($param1 = null, $param2 = null)
     {
         return 'bar'.($param1 ? '_'.$param1 : '').($param2 ? '-'.$param2 : '');
@@ -73,6 +150,16 @@ class TwigTestFoo implements \Iterator
     public function getFoo()
     {
         return 'foo';
+    }
+
+    public function getEmpty()
+    {
+        return '';
+    }
+
+    public function getNull()
+    {
+        return null;
     }
 
     public function getSelf()
@@ -105,18 +192,12 @@ class TwigTestFoo implements \Iterator
         $this->position = 0;
     }
 
-    /**
-     * @return mixed
-     */
     #[\ReturnTypeWillChange]
     public function current()
     {
         return $this->array[$this->position];
     }
 
-    /**
-     * @return mixed
-     */
     #[\ReturnTypeWillChange]
     public function key()
     {
@@ -175,7 +256,7 @@ class TwigTestExtension extends AbstractExtension
             new TwigFilter('*_path', [$this, 'dynamic_path']),
             new TwigFilter('*_foo_*_bar', [$this, 'dynamic_foo']),
             new TwigFilter('not', [$this, 'notFilter']),
-            new TwigFilter('anon_foo', function ($name) { return '*'.$name.'*'; }),
+            new TwigFilter('anon_foo', static function ($name) { return '*'.$name.'*'; }),
         ];
     }
 
@@ -189,7 +270,8 @@ class TwigTestExtension extends AbstractExtension
             new TwigFunction('static_call_array', ['Twig\Tests\TwigTestExtension', 'staticCall']),
             new TwigFunction('*_path', [$this, 'dynamic_path']),
             new TwigFunction('*_foo_*_bar', [$this, 'dynamic_foo']),
-            new TwigFunction('anon_foo', function ($name) { return '*'.$name.'*'; }),
+            new TwigFunction('anon_foo', static function ($name) { return '*'.$name.'*'; }),
+            new TwigFunction('deprecated_function', static function () { return 'foo'; }, ['deprecation_info' => new DeprecatedCallableInfo('foo/bar', '1.1', 'not_deprecated_function')]),
         ];
     }
 
@@ -221,7 +303,7 @@ class TwigTestExtension extends AbstractExtension
      */
     public function escape_and_nl2br($env, $value, $sep = '<br />')
     {
-        return $this->nl2br(twig_escape_filter($env, $value, 'html'), $sep);
+        return $this->nl2br($env->getRuntime(EscaperRuntime::class)->escape($value, 'html'), $sep);
     }
 
     /**
@@ -271,13 +353,13 @@ class TwigTestExtension extends AbstractExtension
 
     public function is_multi_word($value)
     {
-        return false !== strpos($value, ' ');
+        return str_contains($value, ' ');
     }
 
     public function __call($method, $arguments)
     {
         if ('magicCall' !== $method) {
-            throw new \BadMethodCallException('Unexpected call to __call');
+            throw new \BadMethodCallException('Unexpected call to __call.');
         }
 
         return 'magic_'.$arguments[0];
@@ -286,7 +368,7 @@ class TwigTestExtension extends AbstractExtension
     public static function __callStatic($method, $arguments)
     {
         if ('magicStaticCall' !== $method) {
-            throw new \BadMethodCallException('Unexpected call to __callStatic');
+            throw new \BadMethodCallException('Unexpected call to __callStatic.');
         }
 
         return 'static_magic_'.$arguments[0];
@@ -299,9 +381,9 @@ class TwigTestExtension extends AbstractExtension
  */
 class MagicCallStub
 {
-    public function __call($name, $args)
+    public function __call($name, $args): void
     {
-        throw new \Exception('__call shall not be called');
+        throw new \Exception('__call shall not be called.');
     }
 }
 
@@ -344,7 +426,7 @@ class CountableStub implements \Countable
 
     public function __toString()
     {
-        throw new \Exception('__toString shall not be called on \Countables');
+        throw new \Exception('__toString shall not be called on \Countables.');
     }
 }
 
@@ -371,9 +453,6 @@ class SimpleIteratorForTesting implements \Iterator
     private $data = [1, 2, 3, 4, 5, 6, 7];
     private $key = 0;
 
-    /**
-     * @return mixed
-     */
     #[\ReturnTypeWillChange]
     public function current()
     {
@@ -385,9 +464,6 @@ class SimpleIteratorForTesting implements \Iterator
         ++$this->key;
     }
 
-    /**
-     * @return mixed
-     */
     #[\ReturnTypeWillChange]
     public function key()
     {
@@ -408,5 +484,57 @@ class SimpleIteratorForTesting implements \Iterator
     {
         // for testing, make sure string length returned is not the same as the `iterator_count`
         return str_repeat('X', iterator_count($this) + 10);
+    }
+}
+
+class TwigTestExtensionWithAttributes extends AttributeExtension
+{
+    public function __construct(
+        private string $wrapper,
+    ) {
+    }
+
+    #[AsTwigFunction('attribute_function')]
+    public function attributeFunction(string $value): string
+    {
+        return $this->wrapper.$value.$this->wrapper;
+    }
+
+    #[AsTwigFilter('attribute_filter')]
+    public function attributeFilter(string $value): string
+    {
+        return $this->wrapper.$value.$this->wrapper;
+    }
+
+    #[AsTwigTest('attribute_test')]
+    public function attributeTest(string $value): bool
+    {
+        return $this->wrapper === $value;
+    }
+}
+
+class TwigTestLazyExtensionWithAttributes extends AbstractExtension
+{
+    public function __construct(
+        private string $wrapper,
+    ) {
+    }
+
+    #[AsTwigFunction('lazy_attribute_function')]
+    public function attributeFunction(string $value): string
+    {
+        return $this->wrapper.$value.$this->wrapper;
+    }
+
+    #[AsTwigFilter('lazy_attribute_filter')]
+    public function attributeFilter(string $value): string
+    {
+        return $this->wrapper.$value.$this->wrapper;
+    }
+
+    #[AsTwigTest('lazy_attribute_test')]
+    public function attributeTest(string $value): bool
+    {
+        return $this->wrapper === $value;
     }
 }

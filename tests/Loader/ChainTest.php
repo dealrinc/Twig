@@ -1,5 +1,14 @@
 <?php
 
+/*
+ * This file is part of Twig.
+ *
+ * (c) Fabien Potencier
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
 namespace Twig\Tests\Loader;
 
 /*
@@ -20,7 +29,7 @@ use Twig\Loader\LoaderInterface;
 
 class ChainTest extends TestCase
 {
-    public function testGetSourceContext()
+    public function testGetSourceContext(): void
     {
         $path = __DIR__.'/../Fixtures';
         $loader = new ChainLoader([
@@ -41,16 +50,15 @@ class ChainTest extends TestCase
         $this->assertNotEquals('baz', $loader->getSourceContext('errors/base.html')->getCode());
     }
 
-    public function testGetSourceContextWhenTemplateDoesNotExist()
+    public function testGetSourceContextWhenTemplateDoesNotExist(): void
     {
-        $this->expectException(LoaderError::class);
-
         $loader = new ChainLoader([]);
 
+        $this->expectException(LoaderError::class);
         $loader->getSourceContext('foo');
     }
 
-    public function testGetCacheKey()
+    public function testGetCacheKey(): void
     {
         $loader = new ChainLoader([
             new ArrayLoader(['foo' => 'bar']),
@@ -61,24 +69,43 @@ class ChainTest extends TestCase
         $this->assertEquals('bar:foo', $loader->getCacheKey('bar'));
     }
 
-    public function testGetCacheKeyWhenTemplateDoesNotExist()
+    public function testGetCacheKeyWhenTemplateDoesNotExist(): void
     {
-        $this->expectException(LoaderError::class);
-
         $loader = new ChainLoader([]);
 
+        $this->expectException(LoaderError::class);
         $loader->getCacheKey('foo');
     }
 
-    public function testAddLoader()
+    public function testAddLoader(): void
     {
-        $loader = new ChainLoader();
-        $loader->addLoader(new ArrayLoader(['foo' => 'bar']));
+        $fooLoader = new ArrayLoader(['foo' => 'foo:code']);
+        $barLoader = new ArrayLoader(['bar' => 'bar:code']);
+        $bazLoader = new ArrayLoader(['baz' => 'baz:code']);
+        $quxLoader = new ArrayLoader(['qux' => 'qux:code']);
 
-        $this->assertEquals('bar', $loader->getSourceContext('foo')->getCode());
+        $loader = new ChainLoader((static function () use ($fooLoader, $barLoader): \Generator {
+            yield $fooLoader;
+            yield $barLoader;
+        })());
+
+        $loader->addLoader($bazLoader);
+        $loader->addLoader($quxLoader);
+
+        $this->assertEquals('foo:code', $loader->getSourceContext('foo')->getCode());
+        $this->assertEquals('bar:code', $loader->getSourceContext('bar')->getCode());
+        $this->assertEquals('baz:code', $loader->getSourceContext('baz')->getCode());
+        $this->assertEquals('qux:code', $loader->getSourceContext('qux')->getCode());
+
+        $this->assertEquals([
+            $fooLoader,
+            $barLoader,
+            $bazLoader,
+            $quxLoader,
+        ], $loader->getLoaders());
     }
 
-    public function testExists()
+    public function testExists(): void
     {
         $loader1 = $this->createMock(LoaderInterface::class);
         $loader1->expects($this->once())->method('exists')->willReturn(false);

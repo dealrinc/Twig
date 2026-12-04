@@ -16,16 +16,81 @@ use Symfony\Component\Intl\Currencies;
 use Symfony\Component\Intl\Exception\MissingResourceException;
 use Symfony\Component\Intl\Languages;
 use Symfony\Component\Intl\Locales;
+use Symfony\Component\Intl\Scripts;
 use Symfony\Component\Intl\Timezones;
 use Twig\Environment;
 use Twig\Error\RuntimeError;
 use Twig\Extension\AbstractExtension;
+use Twig\Extension\CoreExtension;
 use Twig\TwigFilter;
 use Twig\TwigFunction;
 
 final class IntlExtension extends AbstractExtension
 {
-    private const DATE_FORMATS = [
+    private static function availableDateFormats(): array
+    {
+        static $formats = null;
+
+        if (null !== $formats) {
+            return $formats;
+        }
+
+        $formats = [
+            'none' => \IntlDateFormatter::NONE,
+            'short' => \IntlDateFormatter::SHORT,
+            'medium' => \IntlDateFormatter::MEDIUM,
+            'long' => \IntlDateFormatter::LONG,
+            'full' => \IntlDateFormatter::FULL,
+        ];
+
+        // Assuming that each `RELATIVE_*` constant are defined when one of them is.
+        if (\defined('IntlDateFormatter::RELATIVE_FULL')) {
+            $formats = array_merge($formats, [
+                'relative_short' => \IntlDateFormatter::RELATIVE_SHORT,
+                'relative_medium' => \IntlDateFormatter::RELATIVE_MEDIUM,
+                'relative_long' => \IntlDateFormatter::RELATIVE_LONG,
+                'relative_full' => \IntlDateFormatter::RELATIVE_FULL,
+            ]);
+        }
+
+        return $formats;
+    }
+
+    private static function availableListTypes(): array
+    {
+        static $types = null;
+
+        if (null !== $types) {
+            return $types;
+        }
+
+        $types = [
+            'and' => \IntlListFormatter::TYPE_AND,
+            'or' => \IntlListFormatter::TYPE_OR,
+            'units' => \IntlListFormatter::TYPE_UNITS,
+        ];
+
+        return $types;
+    }
+
+    private static function availableListWidths(): array
+    {
+        static $widths = null;
+
+        if (null !== $widths) {
+            return $widths;
+        }
+
+        $widths = [
+            'wide' => \IntlListFormatter::WIDTH_WIDE,
+            'short' => \IntlListFormatter::WIDTH_SHORT,
+            'narrow' => \IntlListFormatter::WIDTH_NARROW,
+        ];
+
+        return $widths;
+    }
+
+    private const TIME_FORMATS = [
         'none' => \IntlDateFormatter::NONE,
         'short' => \IntlDateFormatter::SHORT,
         'medium' => \IntlDateFormatter::MEDIUM,
@@ -37,7 +102,6 @@ final class IntlExtension extends AbstractExtension
         'int32' => \NumberFormatter::TYPE_INT32,
         'int64' => \NumberFormatter::TYPE_INT64,
         'double' => \NumberFormatter::TYPE_DOUBLE,
-        'currency' => \NumberFormatter::TYPE_CURRENCY,
     ];
     private const NUMBER_STYLES = [
         'decimal' => \NumberFormatter::DECIMAL,
@@ -115,18 +179,30 @@ final class IntlExtension extends AbstractExtension
         'monetary_grouping_separator' => \NumberFormatter::MONETARY_GROUPING_SEPARATOR_SYMBOL,
     ];
 
+    private const MAX_CACHED_FORMATTERS = 100;
+    private const MAX_CACHED_FORMATTER_HASH_LENGTH = 4096;
+
     private $dateFormatters = [];
     private $numberFormatters = [];
+    private $listFormatters = [];
+    /**
+     * @var array<string, \Collator>
+     */
+    private array $collators = [];
     private $dateFormatterPrototype;
     private $numberFormatterPrototype;
+    /**
+     * @var array<string, string>
+     */
+    private array $prototypePatterns = [];
 
-    public function __construct(\IntlDateFormatter $dateFormatterPrototype = null, \NumberFormatter $numberFormatterPrototype = null)
+    public function __construct(?\IntlDateFormatter $dateFormatterPrototype = null, ?\NumberFormatter $numberFormatterPrototype = null)
     {
         $this->dateFormatterPrototype = $dateFormatterPrototype;
         $this->numberFormatterPrototype = $numberFormatterPrototype;
     }
 
-    public function getFilters()
+    public function getFilters(): array
     {
         return [
             // internationalized names
@@ -144,18 +220,28 @@ final class IntlExtension extends AbstractExtension
             new TwigFilter('format_datetime', [$this, 'formatDateTime'], ['needs_environment' => true]),
             new TwigFilter('format_date', [$this, 'formatDate'], ['needs_environment' => true]),
             new TwigFilter('format_time', [$this, 'formatTime'], ['needs_environment' => true]),
+            new TwigFilter('format_list', [$this, 'formatList']),
         ];
     }
 
-    public function getFunctions()
+    public function getFunctions(): array
     {
         return [
             // internationalized names
             new TwigFunction('country_timezones', [$this, 'getCountryTimezones']),
+            new TwigFunction('language_names', [$this, 'getLanguageNames']),
+            new TwigFunction('script_names', [$this, 'getScriptNames']),
+            new TwigFunction('country_names', [$this, 'getCountryNames']),
+            new TwigFunction('locale_names', [$this, 'getLocaleNames']),
+            new TwigFunction('currency_names', [$this, 'getCurrencyNames']),
+            new TwigFunction('timezone_names', [$this, 'getTimezoneNames']),
+
+            // localized comparison
+            new TwigFunction('collate', [$this, 'collate']),
         ];
     }
 
-    public function getCountryName(?string $country, string $locale = null): string
+    public function getCountryName(?string $country, ?string $locale = null): string
     {
         if (null === $country) {
             return '';
@@ -168,7 +254,7 @@ final class IntlExtension extends AbstractExtension
         }
     }
 
-    public function getCurrencyName(?string $currency, string $locale = null): string
+    public function getCurrencyName(?string $currency, ?string $locale = null): string
     {
         if (null === $currency) {
             return '';
@@ -181,7 +267,7 @@ final class IntlExtension extends AbstractExtension
         }
     }
 
-    public function getCurrencySymbol(?string $currency, string $locale = null): string
+    public function getCurrencySymbol(?string $currency, ?string $locale = null): string
     {
         if (null === $currency) {
             return '';
@@ -194,7 +280,7 @@ final class IntlExtension extends AbstractExtension
         }
     }
 
-    public function getLanguageName(?string $language, string $locale = null): string
+    public function getLanguageName(?string $language, ?string $locale = null): string
     {
         if (null === $language) {
             return '';
@@ -207,7 +293,7 @@ final class IntlExtension extends AbstractExtension
         }
     }
 
-    public function getLocaleName(?string $data, string $locale = null): string
+    public function getLocaleName(?string $data, ?string $locale = null): string
     {
         if (null === $data) {
             return '';
@@ -220,7 +306,7 @@ final class IntlExtension extends AbstractExtension
         }
     }
 
-    public function getTimezoneName(?string $timezone, string $locale = null): string
+    public function getTimezoneName(?string $timezone, ?string $locale = null): string
     {
         if (null === $timezone) {
             return '';
@@ -242,7 +328,61 @@ final class IntlExtension extends AbstractExtension
         }
     }
 
-    public function formatCurrency($amount, string $currency, array $attrs = [], string $locale = null): string
+    public function getLanguageNames(?string $locale = null): array
+    {
+        try {
+            return Languages::getNames($locale);
+        } catch (MissingResourceException $exception) {
+            return [];
+        }
+    }
+
+    public function getScriptNames(?string $locale = null): array
+    {
+        try {
+            return Scripts::getNames($locale);
+        } catch (MissingResourceException $exception) {
+            return [];
+        }
+    }
+
+    public function getCountryNames(?string $locale = null): array
+    {
+        try {
+            return Countries::getNames($locale);
+        } catch (MissingResourceException $exception) {
+            return [];
+        }
+    }
+
+    public function getLocaleNames(?string $locale = null): array
+    {
+        try {
+            return Locales::getNames($locale);
+        } catch (MissingResourceException $exception) {
+            return [];
+        }
+    }
+
+    public function getCurrencyNames(?string $locale = null): array
+    {
+        try {
+            return Currencies::getNames($locale);
+        } catch (MissingResourceException $exception) {
+            return [];
+        }
+    }
+
+    public function getTimezoneNames(?string $locale = null): array
+    {
+        try {
+            return Timezones::getNames($locale);
+        } catch (MissingResourceException $exception) {
+            return [];
+        }
+    }
+
+    public function formatCurrency($amount, string $currency, array $attrs = [], ?string $locale = null): string
     {
         $formatter = $this->createNumberFormatter($locale, 'currency', $attrs);
 
@@ -253,10 +393,10 @@ final class IntlExtension extends AbstractExtension
         return $ret;
     }
 
-    public function formatNumber($number, array $attrs = [], string $style = 'decimal', string $type = 'default', string $locale = null): string
+    public function formatNumber($number, array $attrs = [], string $style = 'decimal', string $type = 'default', ?string $locale = null): string
     {
         if (!isset(self::NUMBER_TYPES[$type])) {
-            throw new RuntimeError(sprintf('The type "%s" does not exist, known types are: "%s".', $type, implode('", "', array_keys(self::NUMBER_TYPES))));
+            throw new RuntimeError(\sprintf('The type "%s" does not exist, known types are: "%s".', $type, implode('", "', array_keys(self::NUMBER_TYPES))));
         }
 
         $formatter = $this->createNumberFormatter($locale, $style, $attrs);
@@ -268,7 +408,7 @@ final class IntlExtension extends AbstractExtension
         return $ret;
     }
 
-    public function formatNumberStyle(string $style, $number, array $attrs = [], string $type = 'default', string $locale = null): string
+    public function formatNumberStyle(string $style, $number, array $attrs = [], string $type = 'default', ?string $locale = null): string
     {
         return $this->formatNumber($number, $attrs, $style, $type, $locale);
     }
@@ -277,10 +417,17 @@ final class IntlExtension extends AbstractExtension
      * @param \DateTimeInterface|string|null  $date     A date or null to use the current time
      * @param \DateTimeZone|string|false|null $timezone The target timezone, null to use the default, false to leave unchanged
      */
-    public function formatDateTime(Environment $env, $date, ?string $dateFormat = 'medium', ?string $timeFormat = 'medium', string $pattern = '', $timezone = null, string $calendar = 'gregorian', string $locale = null): string
+    public function formatDateTime(Environment $env, $date, ?string $dateFormat = null, ?string $timeFormat = null, string $pattern = '', $timezone = null, ?string $calendar = null, ?string $locale = null): string
     {
-        $date = \twig_date_converter($env, $date, $timezone);
-        $formatter = $this->createDateFormatter($locale, $dateFormat, $timeFormat, $pattern, $date->getTimezone(), $calendar);
+        $date = $env->getExtension(CoreExtension::class)->convertDate($date, $timezone);
+
+        $formatterTimezone = $timezone;
+        if (null === $formatterTimezone || false === $formatterTimezone) {
+            $formatterTimezone = $date->getTimezone();
+        } elseif (\is_string($formatterTimezone)) {
+            $formatterTimezone = new \DateTimeZone($timezone);
+        }
+        $formatter = $this->createDateFormatter($locale, $dateFormat, $timeFormat, $pattern, $formatterTimezone, $calendar);
 
         if (false === $ret = $formatter->format($date)) {
             throw new RuntimeError('Unable to format the given date.');
@@ -293,7 +440,7 @@ final class IntlExtension extends AbstractExtension
      * @param \DateTimeInterface|string|null  $date     A date or null to use the current time
      * @param \DateTimeZone|string|false|null $timezone The target timezone, null to use the default, false to leave unchanged
      */
-    public function formatDate(Environment $env, $date, ?string $dateFormat = 'medium', string $pattern = '', $timezone = null, string $calendar = 'gregorian', string $locale = null): string
+    public function formatDate(Environment $env, $date, ?string $dateFormat = null, string $pattern = '', $timezone = null, ?string $calendar = null, ?string $locale = null): string
     {
         return $this->formatDateTime($env, $date, $dateFormat, 'none', $pattern, $timezone, $calendar, $locale);
     }
@@ -302,51 +449,166 @@ final class IntlExtension extends AbstractExtension
      * @param \DateTimeInterface|string|null  $date     A date or null to use the current time
      * @param \DateTimeZone|string|false|null $timezone The target timezone, null to use the default, false to leave unchanged
      */
-    public function formatTime(Environment $env, $date, ?string $timeFormat = 'medium', string $pattern = '', $timezone = null, string $calendar = 'gregorian', string $locale = null): string
+    public function formatTime(Environment $env, $date, ?string $timeFormat = null, string $pattern = '', $timezone = null, ?string $calendar = null, ?string $locale = null): string
     {
         return $this->formatDateTime($env, $date, 'none', $timeFormat, $pattern, $timezone, $calendar, $locale);
     }
 
-    private function createDateFormatter(?string $locale, ?string $dateFormat, ?string $timeFormat, string $pattern, \DateTimeZone $timezone, string $calendar): \IntlDateFormatter
+    /**
+     * @param array<string|\Stringable> $strings A list of items to be joined into a formatted list
+     */
+    public function formatList(array $strings, string $type = 'and', string $width = 'wide', ?string $locale = null): string
     {
-        if (null !== $dateFormat && !isset(self::DATE_FORMATS[$dateFormat])) {
-            throw new RuntimeError(sprintf('The date format "%s" does not exist, known formats are: "%s".', $dateFormat, implode('", "', array_keys(self::DATE_FORMATS))));
+        if (!class_exists('IntlListFormatter')) {
+            throw new RuntimeError('The "format_list" filter requires the "IntlListFormatter" class, which is available since PHP 8.5.');
         }
 
-        if (null !== $timeFormat && !isset(self::DATE_FORMATS[$timeFormat])) {
-            throw new RuntimeError(sprintf('The time format "%s" does not exist, known formats are: "%s".', $timeFormat, implode('", "', array_keys(self::DATE_FORMATS))));
+        $formatter = $this->createListFormatter($locale, $type, $width);
+        if (false === $ret = $formatter->format($strings)) {
+            throw new RuntimeError(\sprintf('Unable to format the given list: %s', $formatter->getErrorMessage()));
+        }
+
+        return $ret;
+    }
+
+    public function collate(?string $a, ?string $b, ?string $locale = null): int
+    {
+        $collator = $this->createCollator($locale);
+
+        if (false === $ret = $collator->compare($a ?? '', $b ?? '')) {
+            throw new RuntimeError(\sprintf('Unable to compare the given strings: %s', $collator->getErrorMessage()));
+        }
+
+        return $ret;
+    }
+
+    private function createDateFormatter(?string $locale, ?string $dateFormat, ?string $timeFormat, string $pattern, ?\DateTimeZone $timezone, ?string $calendar): \IntlDateFormatter
+    {
+        $dateFormats = self::availableDateFormats();
+
+        if (null !== $dateFormat && !isset($dateFormats[$dateFormat])) {
+            throw new RuntimeError(\sprintf('The date format "%s" does not exist, known formats are: "%s".', $dateFormat, implode('", "', array_keys($dateFormats))));
+        }
+
+        if (null !== $timeFormat && !isset(self::TIME_FORMATS[$timeFormat])) {
+            throw new RuntimeError(\sprintf('The time format "%s" does not exist, known formats are: "%s".', $timeFormat, implode('", "', array_keys(self::TIME_FORMATS))));
         }
 
         if (null === $locale) {
-            $locale = \Locale::getDefault();
+            if ($this->dateFormatterPrototype) {
+                $locale = $this->prototypeLocale();
+            }
+            $locale = $locale ?: \Locale::getDefault();
         }
 
-        $calendar = 'gregorian' === $calendar ? \IntlDateFormatter::GREGORIAN : \IntlDateFormatter::TRADITIONAL;
+        $calendar = null === $calendar ? null : ('gregorian' === $calendar ? \IntlDateFormatter::GREGORIAN : \IntlDateFormatter::TRADITIONAL);
 
-        $dateFormatValue = self::DATE_FORMATS[$dateFormat] ?? null;
-        $timeFormatValue = self::DATE_FORMATS[$timeFormat] ?? null;
+        $dateFormatValue = null === $dateFormat ? null : $dateFormats[$dateFormat];
+        $timeFormatValue = null === $timeFormat ? null : self::TIME_FORMATS[$timeFormat];
 
         if ($this->dateFormatterPrototype) {
-            $dateFormatValue = $dateFormatValue ?: $this->dateFormatterPrototype->getDateType();
-            $timeFormatValue = $timeFormatValue ?: $this->dateFormatterPrototype->getTimeType();
-            $timezone = $timezone ?: $this->dateFormatterPrototype->getTimeType();
-            $calendar = $calendar ?: $this->dateFormatterPrototype->getCalendar();
-            $pattern = $pattern ?: $this->dateFormatterPrototype->getPattern();
+            if (null === $dateFormatValue && false !== $prototypeDateFormat = $this->dateFormatterPrototype->getDateType()) {
+                $dateFormatValue = $prototypeDateFormat;
+            }
+            if (null === $timeFormatValue && false !== $prototypeTimeFormat = $this->dateFormatterPrototype->getTimeType()) {
+                $timeFormatValue = $prototypeTimeFormat;
+            }
+            $timezone = $timezone ?: $this->dateFormatterPrototype->getTimeZone()->toDateTimeZone();
+            if (null === $calendar) {
+                $calendar = $this->dateFormatterPrototype->getCalendar();
+                if (false === $calendar) {
+                    $calendar = $this->dateFormatterPrototype->getCalendarObject();
+                }
+            }
+            // fall back to the prototype's pattern only when nothing else was given, else it would override the explicit date/time formats;
+            // a pattern describes a full datetime rendering, so it cannot be honored by format_date/format_time, which pass 'none' for the other part
+            if ('' === $pattern && null === $dateFormat && null === $timeFormat) {
+                $pattern = $this->prototypePattern();
+            }
         }
 
-        $hash = $locale.'|'.$dateFormatValue.'|'.$timeFormatValue.'|'.$timezone->getName().'|'.$calendar.'|'.$pattern;
+        $dateFormatValue ??= \IntlDateFormatter::MEDIUM;
+        $timeFormatValue ??= \IntlDateFormatter::MEDIUM;
+        if (null === $calendar || false === $calendar) {
+            $calendar = \IntlDateFormatter::GREGORIAN;
+        }
+
+        if ($calendar instanceof \IntlCalendar) {
+            return new \IntlDateFormatter($locale, $dateFormatValue, $timeFormatValue, $timezone, $calendar, $pattern);
+        }
+
+        $timezoneName = $timezone ? $timezone->getName() : '(none)';
+        $hash = $locale.'|'.$dateFormatValue.'|'.$timeFormatValue.'|'.$timezoneName.'|'.$calendar.'|'.$pattern;
+
+        if (\strlen($hash) > self::MAX_CACHED_FORMATTER_HASH_LENGTH) {
+            return new \IntlDateFormatter($locale, $dateFormatValue, $timeFormatValue, $timezone, $calendar, $pattern);
+        }
 
         if (!isset($this->dateFormatters[$hash])) {
+            if (\count($this->dateFormatters) >= self::MAX_CACHED_FORMATTERS) {
+                array_shift($this->dateFormatters);
+            }
             $this->dateFormatters[$hash] = new \IntlDateFormatter($locale, $dateFormatValue, $timeFormatValue, $timezone, $calendar, $pattern);
         }
 
         return $this->dateFormatters[$hash];
     }
 
+    /**
+     * ICU reports "root" for a prototype with no date and no time style, whatever its pattern, and rejects
+     * it as an input locale, so the configured locale is recovered from the calendar ICU opened for it.
+     */
+    private function prototypeLocale(): ?string
+    {
+        $locale = $this->dateFormatterPrototype->getLocale();
+        if (\is_string($locale) && '' !== $locale && 'root' !== $locale) {
+            return $locale;
+        }
+
+        $calendar = $this->dateFormatterPrototype->getCalendarObject();
+        $locale = $calendar ? $calendar->getLocale(\Locale::VALID_LOCALE) : false;
+
+        return \is_string($locale) && '' !== $locale && 'root' !== $locale ? $locale : null;
+    }
+
+    /**
+     * ICU derives a pattern from the locale and the date/time types when none was configured;
+     * a pattern configured to the very value ICU derives is indistinguishable from a derived one.
+     */
+    private function prototypePattern(): string
+    {
+        $pattern = $this->dateFormatterPrototype->getPattern();
+        if (!\is_string($pattern) || '' === $pattern) {
+            return '';
+        }
+
+        return $this->prototypePatterns[$pattern] ??= $pattern === $this->derivedPrototypePattern() ? '' : $pattern;
+    }
+
+    private function derivedPrototypePattern(): ?string
+    {
+        $dateType = $this->dateFormatterPrototype->getDateType();
+        $timeType = $this->dateFormatterPrototype->getTimeType();
+        if (false === $dateType || false === $timeType) {
+            return null;
+        }
+
+        $locale = $this->prototypeLocale() ?: \Locale::getDefault();
+        $calendar = $this->dateFormatterPrototype->getCalendarObject();
+        // ICU derives the pattern from the calendar keyword it adds to the locale, which it does not do for a calendar object
+        if ($calendar && \is_int($this->dateFormatterPrototype->getCalendar())) {
+            $locale .= '@calendar='.$calendar->getType();
+        }
+
+        $pattern = (new \IntlDateFormatter($locale, $dateType, $timeType))->getPattern();
+
+        return \is_string($pattern) ? $pattern : null;
+    }
+
     private function createNumberFormatter(?string $locale, string $style, array $attrs = []): \NumberFormatter
     {
         if (!isset(self::NUMBER_STYLES[$style])) {
-            throw new RuntimeError(sprintf('The style "%s" does not exist, known styles are: "%s".', $style, implode('", "', array_keys(self::NUMBER_STYLES))));
+            throw new RuntimeError(\sprintf('The style "%s" does not exist, known styles are: "%s".', $style, implode('", "', array_keys(self::NUMBER_STYLES))));
         }
 
         if (null === $locale) {
@@ -382,40 +644,95 @@ final class IntlExtension extends AbstractExtension
         ksort($attrs);
         $hash = $locale.'|'.$style.'|'.json_encode($attrs).'|'.json_encode($textAttrs).'|'.json_encode($symbols);
 
-        if (!isset($this->numberFormatters[$hash])) {
-            $this->numberFormatters[$hash] = new \NumberFormatter($locale, self::NUMBER_STYLES[$style]);
+        if (\strlen($hash) > self::MAX_CACHED_FORMATTER_HASH_LENGTH) {
+            $formatter = new \NumberFormatter($locale, self::NUMBER_STYLES[$style]);
+        } elseif (!$formatter = $this->numberFormatters[$hash] ?? null) {
+            if (\count($this->numberFormatters) >= self::MAX_CACHED_FORMATTERS) {
+                array_shift($this->numberFormatters);
+            }
+            $formatter = $this->numberFormatters[$hash] = new \NumberFormatter($locale, self::NUMBER_STYLES[$style]);
         }
 
         foreach ($attrs as $name => $value) {
             if (!isset(self::NUMBER_ATTRIBUTES[$name])) {
-                throw new RuntimeError(sprintf('The number formatter attribute "%s" does not exist, known attributes are: "%s".', $name, implode('", "', array_keys(self::NUMBER_ATTRIBUTES))));
+                throw new RuntimeError(\sprintf('The number formatter attribute "%s" does not exist, known attributes are: "%s".', $name, implode('", "', array_keys(self::NUMBER_ATTRIBUTES))));
             }
 
             if ('rounding_mode' === $name) {
                 if (!isset(self::NUMBER_ROUNDING_ATTRIBUTES[$value])) {
-                    throw new RuntimeError(sprintf('The number formatter rounding mode "%s" does not exist, known modes are: "%s".', $value, implode('", "', array_keys(self::NUMBER_ROUNDING_ATTRIBUTES))));
+                    throw new RuntimeError(\sprintf('The number formatter rounding mode "%s" does not exist, known modes are: "%s".', $value, implode('", "', array_keys(self::NUMBER_ROUNDING_ATTRIBUTES))));
                 }
 
                 $value = self::NUMBER_ROUNDING_ATTRIBUTES[$value];
             } elseif ('padding_position' === $name) {
                 if (!isset(self::NUMBER_PADDING_ATTRIBUTES[$value])) {
-                    throw new RuntimeError(sprintf('The number formatter padding position "%s" does not exist, known positions are: "%s".', $value, implode('", "', array_keys(self::NUMBER_PADDING_ATTRIBUTES))));
+                    throw new RuntimeError(\sprintf('The number formatter padding position "%s" does not exist, known positions are: "%s".', $value, implode('", "', array_keys(self::NUMBER_PADDING_ATTRIBUTES))));
                 }
 
                 $value = self::NUMBER_PADDING_ATTRIBUTES[$value];
             }
 
-            $this->numberFormatters[$hash]->setAttribute(self::NUMBER_ATTRIBUTES[$name], $value);
+            $formatter->setAttribute(self::NUMBER_ATTRIBUTES[$name], $value);
         }
 
         foreach ($textAttrs as $name => $value) {
-            $this->numberFormatters[$hash]->setTextAttribute(self::NUMBER_TEXT_ATTRIBUTES[$name], $value);
+            $formatter->setTextAttribute(self::NUMBER_TEXT_ATTRIBUTES[$name], $value);
         }
 
         foreach ($symbols as $name => $value) {
-            $this->numberFormatters[$hash]->setSymbol(self::NUMBER_SYMBOLS[$name], $value);
+            $formatter->setSymbol(self::NUMBER_SYMBOLS[$name], $value);
         }
 
-        return $this->numberFormatters[$hash];
+        return $formatter;
+    }
+
+    private function createListFormatter(?string $locale, string $type, string $width): \IntlListFormatter
+    {
+        $listTypes = self::availableListTypes();
+
+        if (!isset($listTypes[$type])) {
+            throw new RuntimeError(\sprintf('The list type "%s" does not exist, known types are: "%s".', $type, implode('", "', array_keys($listTypes))));
+        }
+
+        $listWidths = self::availableListWidths();
+
+        if (!isset($listWidths[$width])) {
+            throw new RuntimeError(\sprintf('The list width "%s" does not exist, known widths are: "%s".', $width, implode('", "', array_keys($listWidths))));
+        }
+
+        if (null === $locale) {
+            $locale = \Locale::getDefault();
+        }
+
+        $listTypeValue = $listTypes[$type];
+        $listWidthValue = $listWidths[$width];
+
+        $hash = $locale.'|'.$listTypeValue.'|'.$listWidthValue;
+
+        if (!isset($this->listFormatters[$hash])) {
+            if (\count($this->listFormatters) >= self::MAX_CACHED_FORMATTERS) {
+                array_shift($this->listFormatters);
+            }
+            $this->listFormatters[$hash] = new \IntlListFormatter($locale, $listTypeValue, $listWidthValue);
+        }
+
+        return $this->listFormatters[$hash];
+    }
+
+    private function createCollator(?string $locale): \Collator
+    {
+        if (null === $locale) {
+            $locale = \Locale::getDefault();
+        }
+
+        if (!isset($this->collators[$locale])) {
+            if (\count($this->collators) >= self::MAX_CACHED_FORMATTERS) {
+                array_shift($this->collators);
+            }
+
+            $this->collators[$locale] = new \Collator($locale);
+        }
+
+        return $this->collators[$locale];
     }
 }

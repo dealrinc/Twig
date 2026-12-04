@@ -1,5 +1,14 @@
 <?php
 
+/*
+ * This file is part of Twig.
+ *
+ * (c) Fabien Potencier
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
 namespace Twig\Tests\Loader;
 
 /*
@@ -11,6 +20,7 @@ namespace Twig\Tests\Loader;
  * file that was distributed with this source code.
  */
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Twig\Environment;
 use Twig\Error\LoaderError;
@@ -18,7 +28,7 @@ use Twig\Loader\FilesystemLoader;
 
 class FilesystemTest extends TestCase
 {
-    public function testGetSourceContext()
+    public function testGetSourceContext(): void
     {
         $path = __DIR__.'/../Fixtures';
         $loader = new FilesystemLoader([$path]);
@@ -27,9 +37,90 @@ class FilesystemTest extends TestCase
     }
 
     /**
+     * @dataProvider getNamesToNormalize
+     */
+    #[DataProvider('getNamesToNormalize')]
+    public function testGetSourceContextNormalizesName(string $expected, string $name): void
+    {
+        $loader = new FilesystemLoader([__DIR__.'/../Fixtures']);
+        $loader->addPath(__DIR__.'/../Fixtures', 'foo');
+
+        $this->assertSame($expected, $loader->getSourceContext($name)->getName());
+    }
+
+    public static function getNamesToNormalize(): iterable
+    {
+        yield ['errors/index.html', 'errors\index.html'];
+        yield ['errors/index.html', 'errors//index.html'];
+        yield ['errors/index.html', '/errors/index.html'];
+        yield ['errors/index.html', './errors/index.html'];
+        yield ['errors/index.html', 'errors/./index.html'];
+        yield ['errors/index.html', 'filters/../errors/index.html'];
+        yield ['errors/index.html', 'filters/./..//errors/index.html'];
+        yield ['errors/index.html', '@__main__/errors/index.html'];
+        yield ['errors/index.html', '@__main__/./errors/index.html'];
+        yield ['@foo/errors/index.html', '@foo/errors/index.html'];
+        yield ['@foo/errors/index.html', '@foo//errors/index.html'];
+        yield ['@foo/errors/index.html', '@foo/./errors/index.html'];
+        yield ['@foo/errors/index.html', '@foo/filters/../errors/index.html'];
+    }
+
+    public function testNormalizingANameKeepsItsNamespace(): void
+    {
+        $loader = new FilesystemLoader([__DIR__.'/Fixtures/normal']);
+        $loader->addPath(__DIR__.'/Fixtures/named', 'named');
+
+        $this->assertTrue($loader->exists('@named/index.html'));
+        $this->assertFalse($loader->exists('/@named/index.html'));
+        $this->assertFalse($loader->exists('./@named/index.html'));
+        $this->assertFalse($loader->exists('@__main__/@named/index.html'));
+    }
+
+    /**
+     * @dataProvider getNamesInErrorMessages
+     */
+    #[DataProvider('getNamesInErrorMessages')]
+    public function testErrorMessagesUseTheNameAsPassed(string $expected, string $name): void
+    {
+        $loader = new FilesystemLoader([__DIR__.'/../Fixtures']);
+
+        try {
+            $loader->getSourceContext($name);
+            $this->fail();
+        } catch (LoaderError $e) {
+            $this->assertStringContainsString($expected, $e->getMessage());
+        }
+    }
+
+    public static function getNamesInErrorMessages(): iterable
+    {
+        yield ['Unable to find template "errors\\missing.html"', 'errors\\missing.html'];
+        yield ['Unable to find template "/errors/missing.html"', '/errors/missing.html'];
+        yield ['Unable to find template "./errors/missing.html"', './errors/missing.html'];
+        yield ['Unable to find template "@__main__/errors/missing.html"', '@__main__/errors/missing.html'];
+        yield ['outside configured directories (errors/../../../etc/passwd)', 'errors/../../../etc/passwd'];
+    }
+
+    public function testErrorMessagesDoNotDependOnTheSpellingThatFailedFirst(): void
+    {
+        $loader = new FilesystemLoader([__DIR__.'/../Fixtures']);
+        try {
+            $loader->getSourceContext('errors\\missing.html');
+            $this->fail();
+        } catch (LoaderError $e) {
+        }
+
+        $this->expectException(LoaderError::class);
+        $this->expectExceptionMessage('Unable to find template "errors/missing.html"');
+
+        $loader->getSourceContext('errors/missing.html');
+    }
+
+    /**
      * @dataProvider getSecurityTests
      */
-    public function testSecurity($template)
+    #[DataProvider('getSecurityTests')]
+    public function testSecurity($template): void
     {
         $loader = new FilesystemLoader([__DIR__.'/../Fixtures']);
         $loader->addPath(__DIR__.'/../Fixtures', 'foo');
@@ -42,7 +133,7 @@ class FilesystemTest extends TestCase
         }
     }
 
-    public function getSecurityTests()
+    public static function getSecurityTests()
     {
         return [
             ["AutoloaderTest\0.php"],
@@ -74,7 +165,8 @@ class FilesystemTest extends TestCase
     /**
      * @dataProvider getBasePaths
      */
-    public function testPaths($basePath, $cacheKey, $rootPath)
+    #[DataProvider('getBasePaths')]
+    public function testPaths($basePath, $cacheKey, $rootPath): void
     {
         $loader = new FilesystemLoader([$basePath.'/normal', $basePath.'/normal_bis'], $rootPath);
         $loader->setPaths([$basePath.'/named', $basePath.'/named_bis'], 'named');
@@ -105,7 +197,7 @@ class FilesystemTest extends TestCase
         $this->assertEquals("named path (final)\n", $loader->getSourceContext('@named/index.html')->getCode());
     }
 
-    public function getBasePaths()
+    public static function getBasePaths()
     {
         return [
             [
@@ -136,13 +228,13 @@ class FilesystemTest extends TestCase
         ];
     }
 
-    public function testEmptyConstructor()
+    public function testEmptyConstructor(): void
     {
         $loader = new FilesystemLoader();
         $this->assertEquals([], $loader->getPaths());
     }
 
-    public function testGetNamespaces()
+    public function testGetNamespaces(): void
     {
         $loader = new FilesystemLoader(sys_get_temp_dir());
         $this->assertEquals([FilesystemLoader::MAIN_NAMESPACE], $loader->getNamespaces());
@@ -151,7 +243,76 @@ class FilesystemTest extends TestCase
         $this->assertEquals([FilesystemLoader::MAIN_NAMESPACE, 'named'], $loader->getNamespaces());
     }
 
-    public function testFindTemplateExceptionNamespace()
+    /**
+     * @dataProvider getPathsThatAreNotDirectories
+     */
+    #[DataProvider('getPathsThatAreNotDirectories')]
+    public function testAddingAPathThatIsNotADirectoryThrows(string $method, string $path, array $extraArgs): void
+    {
+        $loader = new FilesystemLoader([], __DIR__);
+
+        try {
+            $loader->$method($path, 'named', ...$extraArgs);
+            $this->fail('A LoaderError should have been thrown.');
+        } catch (LoaderError $e) {
+            $this->assertSame(\sprintf('The "%s" directory does not exist ("%s").', $path, realpath(__DIR__).\DIRECTORY_SEPARATOR.$path), $e->getMessage());
+        }
+
+        $this->assertSame([], $loader->getPaths('named'));
+    }
+
+    public static function getPathsThatAreNotDirectories(): iterable
+    {
+        foreach (['addPath', 'prependPath'] as $method) {
+            foreach (['Fixtures/missing', 'Fixtures/normal/index.html'] as $path) {
+                yield [$method, $path, []];
+                yield [$method, $path, [true]];
+            }
+        }
+    }
+
+    /**
+     * @dataProvider getPathMethods
+     */
+    #[DataProvider('getPathMethods')]
+    public function testAddingAPathWithoutCheckingItAcceptsAMissingDirectory(string $method): void
+    {
+        $loader = new FilesystemLoader([], __DIR__);
+        $loader->addPath('Fixtures/named', 'named', false);
+        $loader->$method('Fixtures/missing/', 'named', false);
+
+        $expected = 'addPath' === $method ? ['Fixtures/named', 'Fixtures/missing'] : ['Fixtures/missing', 'Fixtures/named'];
+        $this->assertSame($expected, $loader->getPaths('named'));
+        $this->assertSame("named path\n", $loader->getSourceContext('@named/index.html')->getCode());
+
+        $this->expectException(LoaderError::class);
+        $this->expectExceptionMessage(\sprintf('Unable to find template "@named/nowhere.html" (looked into: %s).', implode(', ', $expected)));
+
+        $loader->getSourceContext('@named/nowhere.html');
+    }
+
+    /**
+     * @dataProvider getPathMethods
+     */
+    #[DataProvider('getPathMethods')]
+    public function testAddingAPathWithoutCheckingItInvalidatesTheCache(string $method): void
+    {
+        $loader = new FilesystemLoader([], __DIR__);
+        $loader->addPath('Fixtures/normal', 'named');
+        $this->assertFalse($loader->exists('@named/named_absolute.html'));
+
+        $loader->$method('Fixtures/named_quater', 'named', false);
+
+        $this->assertSame("named path (quater)\n", $loader->getSourceContext('@named/named_absolute.html')->getCode());
+    }
+
+    public static function getPathMethods(): iterable
+    {
+        yield ['addPath'];
+        yield ['prependPath'];
+    }
+
+    public function testFindTemplateExceptionNamespace(): void
     {
         $basePath = __DIR__.'/Fixtures';
 
@@ -166,7 +327,7 @@ class FilesystemTest extends TestCase
         }
     }
 
-    public function testFindTemplateWithCache()
+    public function testFindTemplateWithCache(): void
     {
         $basePath = __DIR__.'/Fixtures';
 
@@ -181,7 +342,7 @@ class FilesystemTest extends TestCase
         $this->assertEquals("path\n", $loader->getSourceContext('index.html')->getCode());
     }
 
-    public function testLoadTemplateAndRenderBlockWithCache()
+    public function testLoadTemplateAndRenderBlockWithCache(): void
     {
         $loader = new FilesystemLoader([]);
         $loader->addPath(__DIR__.'/Fixtures/themes/theme2');
@@ -197,7 +358,7 @@ class FilesystemTest extends TestCase
         $this->assertSame('block from theme 2', $template->renderBlock('b2', []));
     }
 
-    public function getArrayInheritanceTests()
+    public static function getArrayInheritanceTests()
     {
         return [
             'valid array inheritance' => ['array_inheritance_valid_parent.html.twig'],
@@ -209,7 +370,8 @@ class FilesystemTest extends TestCase
     /**
      * @dataProvider getArrayInheritanceTests
      */
-    public function testArrayInheritance(string $templateName)
+    #[DataProvider('getArrayInheritanceTests')]
+    public function testArrayInheritance(string $templateName): void
     {
         $loader = new FilesystemLoader([]);
         $loader->addPath(__DIR__.'/Fixtures/inheritance');
@@ -220,7 +382,7 @@ class FilesystemTest extends TestCase
         $this->assertSame('VALID Child', $template->renderBlock('body', []));
     }
 
-    public function testLoadTemplateFromPhar()
+    public function testLoadTemplateFromPhar(): void
     {
         $loader = new FilesystemLoader([]);
         // phar-sample.phar was created with the following script:
@@ -230,7 +392,7 @@ class FilesystemTest extends TestCase
         $this->assertSame('hello from phar', $loader->getSourceContext('hello.twig')->getCode());
     }
 
-    public function testTemplateExistsAlwaysReturnsBool()
+    public function testTemplateExistsAlwaysReturnsBool(): void
     {
         $loader = new FilesystemLoader([]);
         $this->assertFalse($loader->exists("foo\0.twig"));
